@@ -53,6 +53,18 @@ class OpenEnvReview(unittest.IsolatedAsyncioTestCase):
     def rows(self, name="sft_reviewed"):
         return [json.loads(line) for line in (self.root / f"{name}.jsonl").read_text().splitlines()]
 
+    async def test_direct_openenv_turn_numbers(self):
+        self.args.judge_base_url = None
+        self.args.judge_json_schema = False
+        self.build.return_value = (self.build.return_value[0], "gpt-5.4-mini")
+        await review.main(self.args)
+        kw = self.create.call_args.kwargs
+        self.assertFalse(kw["store"])
+        schema = kw["response_format"]["json_schema"]["schema"]
+        self.assertEqual(schema["properties"]["evidence_turns"]["items"]["maximum"], 2)
+        root = json.loads(kw["messages"][-1]["content"])["root"]
+        self.assertEqual([x["root_turn"] for x in root if x["role"] == "assistant"], [1, 2])
+
     async def test_authorization_and_dry_run(self):
         self.args.allow_openenv_judge = False
         with self.assertRaises(ValueError):
