@@ -13,17 +13,8 @@ def review_json_schema(*, openenv=False):
     properties = {key: {"type": "boolean"} for key in booleans}
     properties.update({key: {"type": "string"} for key in strings})
     if openenv:
-        properties['citations'] = {
-            'type': 'array', 'minItems': 1, 'items': {
-                'type': 'object', 'additionalProperties': False,
-                'properties': {
-                    'source': {'type': 'string', 'enum': ['assistant', 'tool']},
-                    'turn': {'type': 'integer', 'minimum': 1}, 'quote': {'type': 'string'},
-                }, 'required': ['turn', 'source', 'quote'],
-            },
-        }
+        properties['evidence_ids'] = {'type': 'array', 'minItems': 1, 'items': {'type': 'string'}}
         properties['reader_use'] = {'type': 'string', 'enum': ['python', 'model', 'mixed', 'none', 'unclear']}
-        properties['evidence_turns'] = {'type': 'array', 'items': {'type': 'integer', 'minimum': 1}}
     return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
 
 
@@ -47,15 +38,12 @@ def prepare_reasoning_export(sample, *, drop_reasoning=False):
     return clean
 
 
-def quality_passes(review, *, recovery=False, continuation=False, focus="backtrack", openenv=None, turns=None):
+def quality_passes(review, *, recovery=False, continuation=False, focus="backtrack", openenv=None):
     keys = ["efficient_turns", "efficient_context", "grounded",
             "appropriate_delegation" if continuation else "useful_delegation"]
     if openenv is not None:
         local = openenv['local']
         use = review.get('reader_use')
-        cited = review.get('evidence_turns')
-        if not (isinstance(cited, list) and cited and all(type(n) is int and 1 <= n <= turns for n in cited)):
-            return False
         if not all(isinstance(review.get(k), str) and review[k].strip()
                    for k in ('contribution', 'downstream_use', 'factual_check', 'waste_check', 'reason')):
             return False

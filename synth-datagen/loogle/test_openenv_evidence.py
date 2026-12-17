@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from loogle_datagen.openenv_evidence import diagnostics, validate_anchors
+from loogle_datagen.openenv_evidence import diagnostics, evidence_ids, index_evidence, validate_anchors
 
 
 class Evidence(unittest.TestCase):
@@ -19,13 +19,18 @@ class Evidence(unittest.TestCase):
         for key in ('repeated_computation', 'repeated_dumps'):
             self.assertEqual(result[key][0]['turns'], [1, 2])
 
-    def test_exact_anchors(self):
-        sample = dict(messages=[dict(role='assistant', content='print(count)'),
-                                dict(role='tool', content='total count: 25'),
-                                dict(role='assistant', content='submit(count)')])
-        a = dict(source='tool', turn=1, quote='count: 25')
-        b = dict(source='assistant', turn=2, quote='submit(count)')
-        self.assertTrue(validate_anchors(dict(citations=[a, b]), sample, {}))
-        for bad in ([], [a, None], [dict(a, turn=True)], [a, dict(b, turn=1)],
-                    [dict(a, source='assistant')], [dict(a, quote='25')], [dict(a, quote='Count: 25')]):
-            self.assertFalse(validate_anchors(dict(citations=bad), sample, {}))
+    def test_indexed_anchors(self):
+        transcript = index_evidence(dict(messages=[
+            dict(role='system', content='not evidence'), dict(role='user', content='T2-A1'),
+            dict(role='assistant', content='print(wait(job))'), dict(role='tool', content=''),
+            dict(role='tool', content='a verdict'), dict(role='assistant', content='submit(result)')]))
+        info = dict(local=False, schedule=[dict(collect_turn=1)])
+        self.assertEqual(evidence_ids(transcript), ['T1-A1', 'T1-O2', 'T2-A1'])
+        def valid(ids, use='model'):
+            return validate_anchors(dict(evidence_ids=ids, reader_use=use, useful_delegation=True), transcript, info)
+        self.assertTrue(valid(['T1-O2', 'T2-A1']))
+        self.assertTrue(valid(['T1-A1'], 'python'))
+        self.assertFalse(valid(['T1-A1'], 'mixed'))
+        self.assertTrue(valid(['T1-O2', 'T2-A1'], 'mixed'))
+        for bad in ([], [None], ['T1-O2'], ['T1-O1', 'T2-A1'], ['T2-A1'], ['T1-A1','T1-O2'], ['T3-A1']):
+            self.assertFalse(valid(bad))

@@ -11,9 +11,9 @@ import review_candidates as review
 LEGACY = dict(useful_delegation=True, efficient_turns=True, efficient_context=True, grounded=True,
               reason="Used the returned count on turn 2.")
 GOOD = dict(LEGACY, appropriate_scheduling=True, trajectory_integrity=True,
-            reader_use="model", evidence_turns=[2], contribution="Counted items", downstream_use="Used count",
+            reader_use="python", contribution="Counted items", downstream_use="Used count",
             factual_check="Consistent with the observation", waste_check="No repeated lookups",
-            citations=[dict(source="assistant", turn=2, quote="submit(wait(job))")])
+            evidence_ids=["T2-A1"])
 
 
 def response(verdict, finish="stop"):
@@ -63,7 +63,7 @@ class OpenEnvReview(unittest.IsolatedAsyncioTestCase):
         kw = self.create.call_args.kwargs
         self.assertFalse(kw["store"])
         schema = kw["response_format"]["json_schema"]["schema"]
-        self.assertEqual(schema["properties"]["evidence_turns"]["items"]["maximum"], 2)
+        self.assertEqual(schema["properties"]["evidence_ids"]["items"]["enum"], ["T1-A1", "T2-A1"])
         root = json.loads(kw["messages"][-1]["content"])["root"]
         self.assertEqual([x["root_turn"] for x in root if x["role"] == "assistant"], [1, 2])
 
@@ -80,7 +80,7 @@ class OpenEnvReview(unittest.IsolatedAsyncioTestCase):
         self.candidate(2, chars=50)
         self.candidate(3, local=True)
         control = dict(GOOD, useful_delegation=False, reader_use="none", reason="Computed locally.",
-                       citations=[dict(source="assistant",turn=2,quote="submit(n)")])
+                       evidence_ids=["T2-A1"])
         self.create.side_effect = [response(GOOD), response(GOOD), response(control)]
         await review.main(self.args)
         self.assertEqual([x["meta"]["openenv"]["id"] for x in self.rows()], ["run:2"])
@@ -95,7 +95,7 @@ class OpenEnvReview(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(schema["required"]), set(GOOD))
         evidence = json.loads(kwargs["messages"][-1]["content"])
         self.assertEqual(evidence["schedule"][0]["collect_turn"], 2)
-        self.assertEqual(self.rows()[0]["meta"]["quality_review"]["reader_use"], "model")
+        self.assertEqual(self.rows()[0]["meta"]["quality_review"]["reader_use"], "python")
         self.write("trace_1", dict(sub_calls=[dict(reply="unknown")]))
         self.create.return_value = response(dict(GOOD, grounded=False))
         await review.main(self.args)
@@ -106,7 +106,7 @@ class OpenEnvReview(unittest.IsolatedAsyncioTestCase):
         replies = [response("{"), response(LEGACY), response(GOOD, "length")]
         replies.extend(response(dict(GOOD, **change)) for change in (
             dict(grounded="true"), dict(waste_check=""),
-            dict(citations=[dict(source="assistant", turn=2, quote="invented text")]), dict(evidence_turns=[True]), dict(evidence_turns=[3]),
+            dict(evidence_ids=["T1-A1"]), dict(evidence_ids=[True]), dict(evidence_ids=["T3-A1"]),
             dict(reader_use="unclear"), dict(trajectory_integrity=False), dict(appropriate_scheduling=False)))
         for row in range(2, len(replies) + 1):
             self.candidate(row)

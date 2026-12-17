@@ -51,19 +51,50 @@ def diagnostics(sample, trace):
                 repeated_dumps=_repeats(dumps), uncollected_launch_turns=pending)
 
 
-def validate_anchors(review, sample, trace):
-    """Require literal evidence in the cited message, never in private reader replies."""
-    citations = review.get('citations') if isinstance(review, dict) else None
-    if not isinstance(citations, list) or not citations:
+def index_evidence(sample):
+    """Assign stable IDs to root actions and nonempty observations, not to private subcalls."""
+    transcript = []
+    turn = obs = 0
+    for msg in sample['messages']:
+        role = msg['role']
+        item = {'role': role, 'content': msg['content']}
+        if role == 'assistant':
+            turn += 1
+            obs = 0
+            item.update(root_turn=turn, evidence_id=f'T{turn}-A1')
+        elif role == 'tool':
+            if not turn:
+                raise ValueError('Observation before first action')
+            obs += 1
+            item['root_turn'] = turn
+            if msg['content'].strip():
+                item['evidence_id'] = f'T{turn}-O{obs}'
+        transcript.append(item)
+    if not turn:
+        raise ValueError('No root actions')
+    return transcript
+
+
+def evidence_ids(transcript):
+    return [m['evidence_id'] for m in transcript if 'evidence_id' in m]
+
+
+def validate_anchors(review, transcript, info):
+    """Resolve references against this episode. Citation validity is not semantic agreement."""
+    ids = review.get('evidence_ids') if isinstance(review, dict) else None
+    if not isinstance(ids, list) or not ids or not all(isinstance(x, str) for x in ids):
         return False
-    turns = _turns(sample)
-    for citation in citations:
-        if not isinstance(citation, dict):
-            return False
-        turn, source, quote = (citation.get(k) for k in ('turn', 'source', 'quote'))
-        if (type(turn) is not int or not 1 <= turn <= len(turns)
-                or source not in ('assistant', 'tool') or not isinstance(quote, str)
-                or len(quote.strip()) < 8 or not any(c.isalnum() for c in quote)
-                or not any(quote in text for text in turns[turn - 1][source])):
-            return False
+    index = {x['evidence_id']: x for x in transcript if 'evidence_id' in x}
+    if not set(ids) <= index.keys():
+        return False
+    actions = [index[i]['root_turn'] for i in ids if index[i]['role'] == 'assistant']
+    if not actions:
+        return False
+    if info['local'] or review.get('useful_delegation') is not True:
+        return True
+    reads = [e['collect_turn'] for e in info['schedule'] if e.get('collect_turn') is not None]
+    if not reads or max(actions) < min(reads):
+        return False
+    if review.get('reader_use') in ('model', 'mixed'):
+        return any(index[i]['role'] == 'tool' and min(reads) <= index[i]['root_turn'] < max(actions) for i in ids)
     return True

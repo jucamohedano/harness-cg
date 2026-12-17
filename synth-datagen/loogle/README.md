@@ -49,8 +49,12 @@ python review_candidates.py "$RUN" --allow-openenv-judge --judge-model "$MODEL"
 
 `OPENENV_RUBRIC` replaces the standard prompt for these runs only. The judge
 must describe contribution, downstream use, factual checks and unnecessary work,
-then justify its verdict with exact text citations tied to root turns. The reviewer
-checks those citations locally. A matched quote proves presence, not meaning.
+then justify its verdict with pre-indexed evidence IDs. Each root action has
+an ID such as `T1-A1`; nonempty observations have IDs such as `T1-O1`.
+The reviewer validates IDs locally and constrains supported structured responses
+to the episode's IDs. Model-mediated or mixed use requires a cited observation
+at or after collection and a later action. Python may consume results in the
+same action. A valid reference proves location and order, not semantic agreement.
 The reviewer includes deterministic diagnostics; an optional `independent_checks`
 object in each trace can supply independently verified, non-sensitive factual
 checks. Do not include prior verdicts or private answer keys. These checks are

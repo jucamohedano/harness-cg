@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(Path(__file__).resolve().parent)]
-from loogle_datagen.openenv_evidence import diagnostics, validate_anchors  # noqa: E402
+from loogle_datagen.openenv_evidence import diagnostics, evidence_ids, index_evidence, validate_anchors  # noqa: E402
 from loogle_datagen.quality import quality_passes, review_json_schema  # noqa: E402
 from loogle_datagen.recovery import acknowledges_and_prevents  # noqa: E402
 
@@ -120,10 +120,12 @@ Return these booleans. Use false for any unsupported quality claim:
   is not leakage. Do not require timing overlap, a fixed program or a changed answer under frozen replay.
 
 Return JSON only with these six booleans, the five explanations, reader_use (python, model, mixed, none,
-unclear), evidence_turns (nonempty one-based root_turn numbers) and citations. Cite short exact substrings
-of at least 8 characters from the decoded assistant or tool content with its root_turn and source. Include a citation
-of the downstream assistant action. Cite a tool observation too for model-mediated use. Use literal text, not
-paraphrases, ellipses or JSON-encoded copies. Only use root_turn, not message position, for turn numbers.
+unclear), and evidence_ids. Select IDs, never copy quotations. Always include a root action (A) that uses
+or fails to use the evidence. When reporting useful delegation cite its downstream action, not just launch.
+Use python when code consumes the reply directly, including same-action submission. Use model when the root
+reads an observation and decides; mixed when both occur. For model or mixed cite a nonempty tool observation
+(O) after collection showing the evidence and a later action (A) using it. For python cite the consuming action.
+Do not confuse private child text with information the root saw. Keep each explanation under 45 words.
 """
 
 
@@ -175,8 +177,11 @@ async def main(a):
         rubric = OPENENV_RUBRIC
     client, model = None, a.judge_model
     if not dry_run:
-        client, model = build_judge_client(model=a.judge_model, base_url=a.judge_base_url,
-                                          **({"api_key": "local"} if a.judge_base_url else {}))
+        options = {"api_key": "local"} if a.judge_base_url else {}
+        if openenv:
+            # Never route a private trace via an ambient endpoint or provider fallback.
+            options.update(env_prefixes=(), provider_fallback=False)
+        client, model = build_judge_client(model=a.judge_model, base_url=a.judge_base_url, **options)
     review_path = a.run / "quality_reviews.json"
     previous = {v["row"]: v for v in json.loads(review_path.read_text())} if review_path.exists() else {}
     verdicts, accepted = {}, {}
@@ -200,10 +205,14 @@ async def main(a):
         checks = diagnostics(sample, trace) if openenv else {}
         if openenv and 'independent_checks' in trace:
             checks['independent'] = trace['independent_checks']
+        if openenv:
+            transcript = index_evidence(sample)
+            schema = review_json_schema(openenv=True)
+            schema['properties']['evidence_ids']['items']['enum'] = evidence_ids(transcript)
         if dry_run:
             verdicts[int(row)] = reason
             return
-        signature = hashlib.sha256(json.dumps({**({"checks": checks} if openenv else {}), "sample": sample, "trace": trace, "rubric": rubric,
+        signature = hashlib.sha256(json.dumps({**({"checks": checks, "schema": schema, "transcript": transcript} if openenv else {}), "sample": sample, "trace": trace, "rubric": rubric,
             "model": model, "max_turns": a.max_turns,
             "judge_base_url": a.judge_base_url, "judge_no_thinking": a.judge_no_thinking,
             "judge_json_schema": a.judge_json_schema, "judge_max_tokens": a.judge_max_tokens,
@@ -217,17 +226,11 @@ async def main(a):
                 jd = cached.get('judge')
                 verdict['accepted'] = (not cached.get('error') and cached.get('finish_reason') == 'stop'
                                        and isinstance(jd, dict) and set(jd) == set(review_json_schema(openenv=True)['required'])
-                                       and quality_passes(jd, openenv=info, turns=m['turns']))
+                                       and quality_passes(jd, openenv=info))
         elif not reason:
-            transcript = [{"role": x["role"], "content": x["content"]} for x in sample["messages"]]
-            if openenv:
-                turn = 0
-                for message in transcript:
-                    if message['role'] == 'assistant':
-                        turn += 1
-                    if message['role'] in ('assistant', 'tool'):
-                        message['root_turn'] = turn
-            subcalls = trace.get("complete_sub_calls") or trace["sub_calls"]
+            if not openenv:
+                transcript = [{"role": x["role"], "content": x["content"]} for x in sample["messages"]]
+            subcalls = trace.get("complete_sub_calls") or trace.get("sub_calls", [])
             extra = {"checks": checks, "schedule": info['schedule'], "local": info['local']} if openenv else {}
             request = json.dumps({**extra, "metrics": m, "root_teacher": meta.get("root_teacher", "sampled"),
                                   "sampled_prefix_replay": meta.get("sampled_prefix_replay"),
@@ -245,30 +248,26 @@ async def main(a):
                 if a.judge_json_schema:
                     if not a.judge_base_url:
                         raise ValueError("structured review is only configured for an explicit local endpoint")
-                    kw.setdefault("extra_body", {})["structured_outputs"] = {"json": review_json_schema(openenv=openenv)}
+                    kw.setdefault("extra_body", {})["structured_outputs"] = {"json": schema if openenv else review_json_schema()}
                 if openenv and not a.judge_base_url and model == "gpt-5.4-mini":
-                    schema = review_json_schema(openenv=True)
-                    schema['properties']['evidence_turns']['items']['maximum'] = m['turns']
-                    schema['properties']['citations']['items']['properties']['turn']['maximum'] = m['turns']
                     kw['store'] = False
                     kw['response_format'] = {'type': 'json_schema', 'json_schema': {
                         'name': 'openenv_review', 'strict': True, 'schema': schema}}
                 async with sem:
                     response = await client.chat.completions.create(**kw)
+                verdict["usage"] = response.usage.model_dump() if response.usage else None
                 text = response.choices[0].message.content or ""
                 verdict["response_text"] = text[:6000]
                 verdict["finish_reason"] = response.choices[0].finish_reason
                 verdict["response_reasoning_chars"] = len(getattr(response.choices[0].message, "reasoning_content", "") or "")
-                verdict["usage"] = response.usage.model_dump() if response.usage else None
                 raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
                 jd = json.loads(raw)
                 if openenv and (not isinstance(jd, dict) or set(jd) != set(review_json_schema(openenv=True)['required'])
                                 or verdict['finish_reason'] != 'stop'):
                     raise ValueError('Incomplete OpenEnv judgment')
                 verdict["judge"] = jd
-                verdict["usage"] = response.usage.model_dump() if response.usage else None
                 verdict["accepted"] = quality_passes(jd, recovery=recovery_mode, continuation=continuation_mode, focus=focus,
-                                                        openenv=info, turns=m["turns"])
+                                                        openenv=info)
                 if recovery_mode:
                     verdict["accepted"] &= isinstance(jd.get("observed_failure"), bool)
                     if jd.get("observed_failure"):
@@ -283,7 +282,7 @@ async def main(a):
             except Exception as e:
                 verdict["error"] = f"{type(e).__name__}: {str(e)[:400]}"
         if openenv and verdict.get('judge'):
-            checked = validate_anchors(verdict['judge'], sample, trace)
+            checked = validate_anchors(verdict['judge'], transcript, info)
             verdict['citations_verified'] = checked
             if not checked:
                 verdict['accepted'] = False
@@ -292,7 +291,8 @@ async def main(a):
             accepted[int(row)] = sample
         verdicts[int(row)] = verdict
         print(json.dumps({"row": int(row), "accepted": verdict['accepted']} if openenv else verdict), flush=True)
-        atomic_write(review_path, json.dumps([verdicts[k] for k in sorted(verdicts)], indent=2))
+        snapshot = {**previous, **verdicts} if openenv else verdicts
+        atomic_write(review_path, json.dumps([snapshot[k] for k in sorted(snapshot)], indent=2))
         if openenv:
             return
         atomic_write(a.run / "sft_reviewed.jsonl", "".join(
@@ -303,6 +303,7 @@ async def main(a):
             print(f"candidates={len(verdicts)} eligible={sum(not reasons for reasons in verdicts.values())} judge_calls=0")
             return
         if openenv:
+            atomic_write(review_path, json.dumps([verdicts[k] for k in sorted(verdicts)], indent=2))
             export_openenv(a.run, accepted)
         if not verdicts:
             atomic_write(a.run / "sft_reviewed.jsonl", "")
@@ -328,6 +329,8 @@ if __name__ == "__main__":
     p.add_argument("--max-turns", type=int, default=6)
     p.add_argument("--max-observation-chars", type=int, default=8000)
     args = p.parse_args()
+    if args.concurrency < 1:
+        p.error("--concurrency must be positive")
     with (args.run / ".review.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         asyncio.run(main(args))
