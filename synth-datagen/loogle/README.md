@@ -47,7 +47,15 @@ the configured endpoint and incur its cost:
 python review_candidates.py "$RUN" --allow-openenv-judge --judge-model "$MODEL"
 ```
 
-`OPENENV_RUBRIC` replaces the standard prompt for these runs only. Both supported
+`OPENENV_RUBRIC` replaces the standard prompt for these runs only. The judge
+must describe contribution, downstream use, factual checks and unnecessary work,
+then justify its verdict with exact text citations tied to root turns. The reviewer
+checks those citations locally. A matched quote proves presence, not meaning.
+The reviewer includes deterministic diagnostics; an optional `independent_checks`
+object in each trace can supply independently verified, non-sensitive factual
+checks. Do not include prior verdicts or private answer keys. These checks are
+sent to the selected endpoint and included in the cache signature. The direct
+GPT-5.4-mini path uses medium reasoning effort and `store=false`. Both supported
 model interpretation and programmatic use count. The judge cites root turns and
 classifies reader use. `quality_passes` applies the gates; no frozen-code change
 or timing overlap is required. Existing review caching and `--retry-errors` apply.

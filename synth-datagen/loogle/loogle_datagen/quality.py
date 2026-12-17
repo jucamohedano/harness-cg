@@ -9,10 +9,19 @@ def review_json_schema(*, openenv=False):
     if openenv:
         booleans = ('useful_delegation', 'efficient_turns', 'efficient_context', 'grounded',
                     'appropriate_scheduling', 'trajectory_integrity')
-        strings = ('reason',)
+        strings = ('contribution', 'downstream_use', 'factual_check', 'waste_check', 'reason')
     properties = {key: {"type": "boolean"} for key in booleans}
     properties.update({key: {"type": "string"} for key in strings})
     if openenv:
+        properties['citations'] = {
+            'type': 'array', 'minItems': 1, 'items': {
+                'type': 'object', 'additionalProperties': False,
+                'properties': {
+                    'source': {'type': 'string', 'enum': ['assistant', 'tool']},
+                    'turn': {'type': 'integer', 'minimum': 1}, 'quote': {'type': 'string'},
+                }, 'required': ['turn', 'source', 'quote'],
+            },
+        }
         properties['reader_use'] = {'type': 'string', 'enum': ['python', 'model', 'mixed', 'none', 'unclear']}
         properties['evidence_turns'] = {'type': 'array', 'items': {'type': 'integer', 'minimum': 1}}
     return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
@@ -47,7 +56,8 @@ def quality_passes(review, *, recovery=False, continuation=False, focus="backtra
         cited = review.get('evidence_turns')
         if not (isinstance(cited, list) and cited and all(type(n) is int and 1 <= n <= turns for n in cited)):
             return False
-        if not isinstance(review.get('reason'), str) or not review['reason'].strip():
+        if not all(isinstance(review.get(k), str) and review[k].strip()
+                   for k in ('contribution', 'downstream_use', 'factual_check', 'waste_check', 'reason')):
             return False
         if local:
             if use != 'none' or review.get('useful_delegation') is not False:

@@ -11,7 +11,9 @@ import review_candidates as review
 LEGACY = dict(useful_delegation=True, efficient_turns=True, efficient_context=True, grounded=True,
               reason="Used the returned count on turn 2.")
 GOOD = dict(LEGACY, appropriate_scheduling=True, trajectory_integrity=True,
-            reader_use="model", evidence_turns=[2])
+            reader_use="model", evidence_turns=[2], contribution="Counted items", downstream_use="Used count",
+            factual_check="Consistent with the observation", waste_check="No repeated lookups",
+            citations=[dict(source="assistant", turn=2, quote="submit(wait(job))")])
 
 
 def response(verdict, finish="stop"):
@@ -77,7 +79,8 @@ class OpenEnvReview(unittest.IsolatedAsyncioTestCase):
     async def test_best_per_question_and_controls(self):
         self.candidate(2, chars=50)
         self.candidate(3, local=True)
-        control = dict(GOOD, useful_delegation=False, reader_use="none", reason="Computed locally.")
+        control = dict(GOOD, useful_delegation=False, reader_use="none", reason="Computed locally.",
+                       citations=[dict(source="assistant",turn=2,quote="submit(n)")])
         self.create.side_effect = [response(GOOD), response(GOOD), response(control)]
         await review.main(self.args)
         self.assertEqual([x["meta"]["openenv"]["id"] for x in self.rows()], ["run:2"])
@@ -102,7 +105,8 @@ class OpenEnvReview(unittest.IsolatedAsyncioTestCase):
     async def test_malformed_and_unsupported_reviews_fail_closed(self):
         replies = [response("{"), response(LEGACY), response(GOOD, "length")]
         replies.extend(response(dict(GOOD, **change)) for change in (
-            dict(grounded="true"), dict(evidence_turns=[True]), dict(evidence_turns=[3]),
+            dict(grounded="true"), dict(waste_check=""),
+            dict(citations=[dict(source="assistant", turn=2, quote="invented text")]), dict(evidence_turns=[True]), dict(evidence_turns=[3]),
             dict(reader_use="unclear"), dict(trajectory_integrity=False), dict(appropriate_scheduling=False)))
         for row in range(2, len(replies) + 1):
             self.candidate(row)
