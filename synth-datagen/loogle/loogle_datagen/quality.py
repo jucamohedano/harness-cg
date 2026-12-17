@@ -2,12 +2,19 @@
 import copy
 
 
-def review_json_schema():
+def review_json_schema(*, openenv=False):
     booleans = ("useful_delegation", "appropriate_delegation", "efficient_turns", "efficient_context", "grounded",
                 "recovery_behavior", "timely_submission", "observed_failure", "changed_approach", "deadline_finish")
     strings = ("failure_evidence_quote", "acknowledgment_and_prevention_quote", "reason")
+    if openenv:
+        booleans = ('useful_delegation', 'efficient_turns', 'efficient_context', 'grounded',
+                    'appropriate_scheduling', 'trajectory_integrity')
+        strings = ('reason',)
     properties = {key: {"type": "boolean"} for key in booleans}
     properties.update({key: {"type": "string"} for key in strings})
+    if openenv:
+        properties['reader_use'] = {'type': 'string', 'enum': ['python', 'model', 'mixed', 'none', 'unclear']}
+        properties['evidence_turns'] = {'type': 'array', 'items': {'type': 'integer', 'minimum': 1}}
     return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
 
 
@@ -31,9 +38,24 @@ def prepare_reasoning_export(sample, *, drop_reasoning=False):
     return clean
 
 
-def quality_passes(review, *, recovery=False, continuation=False, focus="backtrack"):
+def quality_passes(review, *, recovery=False, continuation=False, focus="backtrack", openenv=None, turns=None):
     keys = ["efficient_turns", "efficient_context", "grounded",
             "appropriate_delegation" if continuation else "useful_delegation"]
+    if openenv is not None:
+        local = openenv['local']
+        use = review.get('reader_use')
+        cited = review.get('evidence_turns')
+        if not (isinstance(cited, list) and cited and all(type(n) is int and 1 <= n <= turns for n in cited)):
+            return False
+        if not isinstance(review.get('reason'), str) or not review['reason'].strip():
+            return False
+        if local:
+            if use != 'none' or review.get('useful_delegation') is not False:
+                return False
+            keys.remove('useful_delegation')
+        elif use not in ('python', 'model', 'mixed') or not any(e['collect_turn'] for e in openenv['schedule']):
+            return False
+        keys += ['appropriate_scheduling', 'trajectory_integrity']
     if recovery:
         keys += ["recovery_behavior", "timely_submission"]
     if continuation:

@@ -19,3 +19,40 @@ python $L/generate_batch.py --config $L/recipes/reader_first_batch.json --out $O
 ```
 Each batch runs `synthetic_strategy_lab.py` per job, has a judge review the candidates (`review_candidates.py`:
 delegation, efficiency, groundedness) and bundles the kept ones into `<out>/sft_sampled/train.jsonl`.
+
+## Reviewing a private OpenEnv trace archive
+
+Use the **archive** split, not the previously selected candidates. Download the pinned
+`archive/attempts.parquet` with `hf download` and verify its `SHA256SUMS` outside
+this checkout. Work in a new private directory. The adapter needs PyArrow; the
+live reviewer uses the same judge client and credentials as the normal LooGLE run.
+
+```bash
+# From synth-datagen/loogle; ARCHIVE is a local parquet file, RUN must not exist.
+umask 077
+python prepare_openenv.py "$ARCHIVE" "$RUN"
+python review_candidates.py "$RUN" --dry-run
+```
+
+The adapter checks recorded correctness, not prior reviewer decisions. Dry run
+applies the turn and observation limits without contacting a judge. The defaults
+are 6 turns and 8,000 observation characters. To compare all previously correct
+traces, explicitly raise these limits as appropriate. Do not mix budget settings
+when comparing results.
+
+Only after permission to share the transcript, calls and scheduling metadata with
+the configured endpoint and incur its cost:
+
+```bash
+python review_candidates.py "$RUN" --allow-openenv-judge --judge-model "$MODEL"
+```
+
+`OPENENV_RUBRIC` replaces the standard prompt for these runs only. Both supported
+model interpretation and programmatic use count. The judge cites root turns and
+classifies reader use. `quality_passes` applies the gates; no frozen-code change
+or timing overlap is required. Existing review caching and `--retry-errors` apply.
+Use `quality_reviews.json` for per-attempt verdicts. The two exports
+`sft_reviewed.jsonl` and `local_controls.jsonl` keep at most one accepted attempt
+per question/context, preferring delegation, then fewer turns, less observation
+text and earlier archive position. These are review records, not student-ready
+token packs. Keep them private and validate tool replay and loss masks before SFT.
