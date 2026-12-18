@@ -68,3 +68,38 @@ Use `quality_reviews.json` for per-attempt verdicts. The two exports
 per question/context, preferring delegation, then fewer turns, less observation
 text and earlier archive position. These are review records, not student-ready
 token packs. Keep them private and validate tool replay and loss masks before SFT.
+
+
+### Managed REPL recipes
+
+Run from this directory. Keep generated cases, answers, and untrusted traces outside Git.
+Use a new private directory per recipe. Both builders produce `cases/` and `plan.json`.
+
+```bash
+python build_managed_game_code.py --recipe recipes/managed_game_code_levels.json --out "$DATA/levels"
+python build_managed_game_code.py --recipe recipes/managed_game_code_bon2.json --out "$DATA/pairs"
+python build_managed_finance.py --recipe recipes/managed_finance.json --output-dir "$DATA/finance"
+```
+
+The paired recipe uses two draws per question; levels uses one and varies game
+rounds, distractors, module count and traversal depth. Finance guidance separates
+site-specific evidence from numeric work and limits reader batch size. Preserve
+any input manifest used for historical finance replay in private storage.
+
+`generate_managed.py` is a serial episode driver with managed readers, not the
+historical concurrent GPU launcher. Supply a trusted external WASI runtime
+(`managed_finance.py`, `policy.py`, `teacher_reader.py` and their dependencies)
+and local teacher/reader checkpoints. The runtime adapter is distinct from
+`loogle_datagen/managed_finance.py`, which contains teacher guidance.
+
+```bash
+python generate_managed.py --plan "$DATA/levels/plan.json" --runtime-dir "$RUNTIME" \
+  --teacher "$TEACHER" --reader "$READER" --output "$DATA/attempts"
+```
+
+`pack_openenv.py ARCHIVE ANNOTATIONS OUTPUT --run TAG VERIFIED_DIR` appends
+`rlm-NNN.json` files to an existing private archive **in a new Parquet file**.
+Repeat `--run` for more campaigns. Supply one annotation object per stable
+`TAG:index` ID with the raw UTF-8 SHA-256 and consistent review fields. The
+packer validates IDs and hashes; it does not judge traces. Use `prepare_openenv.py`
+on the resulting file to create review inputs. Selection is not training admission.

@@ -1,0 +1,39 @@
+{
+  "per_family": 24,
+  "samples_per_task": 1,
+  "seed_base": 1210000,
+  "seed_stride": 16,
+  "game_seed": 1740000000,
+  "code_seed": 1740012000,
+  "search_window": 500,
+  "levels": [
+    {
+      "tier": "easy",
+      "rounds": 24,
+      "modules": 16,
+      "traps": [
+        0,
+        1
+      ],
+      "K": 2
+    },
+    {
+      "tier": "medium",
+      "rounds": 32,
+      "modules": 28,
+      "traps": [
+        2
+      ],
+      "K": 3
+    },
+    {
+      "tier": "hard",
+      "rounds": 40,
+      "modules": 40,
+      "traps": [
+        3
+      ],
+      "K": 4
+    }
+  ]
+}

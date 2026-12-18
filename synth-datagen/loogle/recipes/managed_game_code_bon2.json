@@ -1,0 +1,8 @@
+{
+  "per_family": 20,
+  "samples_per_task": 2,
+  "seed_base": 1110000,
+  "seed_stride": 16,
+  "game_seed": 1736834100,
+  "code_seed": 1736825100
+}
