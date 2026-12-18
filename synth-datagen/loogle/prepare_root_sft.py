@@ -30,10 +30,13 @@ def windows(t, tok):
         if (not target or target[-1] != STOP or target.count(STOP) != 1
                 or tok.decode(target[:-1], clean_up_tokenization_spaces=False) != text):
             raise ValueError('ids')
-        if len(prefix) + len(target) > 32768:
+        suffix = tok.encode("\n", add_special_tokens=False)
+        if suffix != [198]:
+            raise ValueError("unexpected newline token")
+        if len(prefix) + len(target) + 1 > 32768:
             raise ValueError('length')
-        yield dict(turn=i, input_ids=prefix+target, target_start=len(prefix),
-                   target_end=len(prefix)+len(target), labels=[-100]*len(prefix)+target)
+        yield dict(turn=i, input_ids=prefix+target+suffix, target_start=len(prefix),
+                   target_end=len(prefix)+len(target), labels=[-100]*len(prefix)+target+[-100])
         history.extend([dict(role='assistant', content=prose, tool_calls=[dict(type='function',
                         function=dict(name='execute_code', arguments={'code': code}))]),
                         dict(role='tool', content=step['obs'])])
